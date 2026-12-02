@@ -164,4 +164,73 @@ describe('aiFinancialReportService', () => {
     expect(report.categoriesComparison[0].percentageChange).toBeNull();
     expect(report.aiAnalysis?.overallVerdict).toBeDefined();
   });
+
+  it('gera insights detalhados de queda de corridas/dia, ausencia de extras, eficiencia por km e recargas faltantes', () => {
+    const prevEarnings: Earning[] = [
+      {
+        id: 'oct-1',
+        platform: 'UBER',
+        earningType: 'RIDE',
+        grossAmount: 8000,
+        tipsAmount: 0,
+        totalTrips: 650,
+        rideDistanceKm: 4100,
+        workedHours: 190,
+        recordedAt: '2026-10-10T10:00:00',
+      },
+      {
+        id: 'oct-bonus',
+        platform: 'UBER',
+        earningType: 'BONUS',
+        grossAmount: 150,
+        tipsAmount: 0,
+        totalTrips: 0,
+        rideDistanceKm: 0,
+        recordedAt: '2026-10-20T10:00:00',
+      },
+    ];
+    const prevExpenses: Expense[] = Array.from({ length: 10 }, (_, idx) => ({
+      id: `oct-chg-${idx}`,
+      category: 'ELECTRIC_CHARGING' as const,
+      amount: 60,
+      expenseDate: `2026-10-${String(idx + 1).padStart(2, '0')}`,
+    }));
+
+    const curEarnings: Earning[] = [
+      {
+        id: 'nov-1',
+        platform: 'UBER',
+        earningType: 'RIDE',
+        grossAmount: 6400,
+        tipsAmount: 0,
+        totalTrips: 498,
+        rideDistanceKm: 2700,
+        workedHours: 170,
+        recordedAt: '2026-11-10T10:00:00',
+      },
+    ];
+    const curExpenses: Expense[] = [
+      { id: 'nov-chg-1', category: 'ELECTRIC_CHARGING', amount: 40, expenseDate: '2026-11-05' },
+    ];
+
+    const report = buildMonthlyComparisonReport(
+      curEarnings,
+      curExpenses,
+      'Novembro / 2026',
+      '2026-11-01',
+      '2026-11-30',
+      prevEarnings,
+      prevExpenses,
+      'Outubro / 2026',
+      '2026-10-01',
+      '2026-10-31',
+      mockVehicle
+    );
+
+    const allDriversText = (report.aiAnalysis?.costDriversExplanation || []).join(' ');
+    expect(allDriversText).toContain('Queda no volume de corridas');
+    expect(allDriversText).toContain('Ausência de extras');
+    expect(allDriversText).toContain('maior eficiência por KM');
+    expect(allDriversText).toContain('não lançados');
+  });
 });

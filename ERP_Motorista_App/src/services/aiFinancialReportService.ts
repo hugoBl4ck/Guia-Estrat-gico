@@ -1,6 +1,7 @@
 import { Expense, Earning, Vehicle, ExpenseCategory } from '../types';
 import { downloadExcelCsv } from '../utils/excelExporter';
-import { calculateHoursBetween } from '../utils/financialCalculators';
+import { formatWorkedHoursHm, getEffectiveWorkedHours } from '../utils/financialCalculators';
+import { formatToLocalDateString } from '../utils/dateUtils';
 
 export interface CategoryComparison {
   category: ExpenseCategory;
@@ -28,6 +29,14 @@ export interface PeriodFinancialSummary {
   revenuePerKm: number;
   workedHours: number;
   hourlyNetRate: number;
+  hourlyGrossRate: number;
+  daysWorked: number;
+  avgRevenuePerDay: number;
+  avgTripsPerDay: number;
+  avgTicketPerTrip: number;
+  tripsPerHour: number;
+  extrasRevenue: number;
+  energyChargesCount: number;
   expensesByCategory: Record<ExpenseCategory, number>;
 }
 
@@ -118,21 +127,34 @@ export function calculatePeriodSummary(
   const netProfit = totalRevenue - totalExpenses;
   const marginPercent = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
 
-  const totalTrips = activeEarnings.reduce((s, e) => s + (e.totalTrips || 1), 0);
+  const totalTrips = activeEarnings.reduce((s, e) => {
+    if (e.earningType === 'BONUS' || e.earningType === 'REFERRAL') return s + (e.totalTrips ?? 0);
+    return s + (e.totalTrips !== undefined && e.totalTrips !== null ? e.totalTrips : 1);
+  }, 0);
   const totalKm = activeEarnings.reduce((s, e) => s + (e.rideDistanceKm || 0), 0);
   const costPerKm = totalKm > 0 ? totalExpenses / totalKm : 0;
   const revenuePerKm = totalKm > 0 ? totalRevenue / totalKm : 0;
 
-  const workedHours = activeEarnings.reduce((s, e) => {
-    if (e.workedHours && e.workedHours > 0) return s + e.workedHours;
-    if (e.startTime && e.endTime) {
-      const calc = calculateHoursBetween(e.startTime, e.endTime);
-      if (calc && calc > 0) return s + calc;
-    }
-    return s;
-  }, 0);
+  const workedHours = activeEarnings.reduce((s, e) => s + getEffectiveWorkedHours(e), 0);
 
+  const uniqueDays = new Set<string>();
+  let extrasRevenue = 0;
+  activeEarnings.forEach((e) => {
+    if (e.recordedAt) uniqueDays.add(formatToLocalDateString(e.recordedAt));
+    if (e.earningType === 'BONUS' || e.earningType === 'REFERRAL' || e.platform === 'PRIVATE') {
+      extrasRevenue += (e.grossAmount || 0) + (e.tipsAmount || 0);
+    }
+  });
+  const daysWorked = uniqueDays.size;
+  const avgRevenuePerDay = daysWorked > 0 ? totalRevenue / daysWorked : 0;
+  const avgTripsPerDay = daysWorked > 0 ? totalTrips / daysWorked : 0;
+  const avgTicketPerTrip = totalTrips > 0 ? totalRevenue / totalTrips : 0;
+  const hourlyGrossRate = workedHours > 0 ? totalRevenue / workedHours : 0;
   const hourlyNetRate = workedHours > 0 ? netProfit / workedHours : 0;
+  const tripsPerHour = workedHours > 0 ? totalTrips / workedHours : 0;
+  const energyChargesCount = activeExpenses.filter(
+    (exp) => exp.category === 'ELECTRIC_CHARGING' || exp.category === 'FUEL'
+  ).length;
   const expensesByCategory = aggregateExpensesByCategory(activeExpenses);
 
   return {
@@ -149,6 +171,14 @@ export function calculatePeriodSummary(
     revenuePerKm,
     workedHours,
     hourlyNetRate,
+    hourlyGrossRate,
+    daysWorked,
+    avgRevenuePerDay,
+    avgTripsPerDay,
+    avgTicketPerTrip,
+    tripsPerHour,
+    extrasRevenue,
+    energyChargesCount,
     expensesByCategory,
   };
 }
@@ -310,8 +340,72 @@ export function generateLocalAiFinancialDiagnostic(
     overallVerdict = `Em ${curName}, o lucro líquido ficou R$ ${Math.abs(differences.profitDiff).toFixed(2)} abaixo de ${prevName}. Apesar do controle de despesas, houve menor volume de entradas no período.`;
   }
 
-  // 2. Análise Detalhada dos Vilões e Custos
+  // 2. Análise Detalhada dos Fatores de Faturamento, Corridas e Custos
   const costDriversExplanation: string[] = [];
+
+  // 2a. Volume de corridas e média por dia/hora
+  const tripsDiff = currentPeriod.totalTrips - previousPeriod.totalTrips;
+  const tripsPct = previousPeriod.totalTrips > 0 ? (tripsDiff / previousPeriod.totalTrips) * 100 : null;
+  if (Math.abs(tripsDiff) >= 5 && previousPeriod.totalTrips > 0) {
+    const estImpact = Math.abs(tripsDiff) * (previousPeriod.avgTicketPerTrip || currentPeriod.avgTicketPerTrip || 0);
+    if (tripsDiff < 0) {
+      costDriversExplanation.push(
+        `Queda no volume de corridas: foram ${currentPeriod.totalTrips} corridas em ${curName} contra ${previousPeriod.totalTrips} em ${prevName} (${tripsDiff} corridas / ${tripsPct?.toFixed(1)}%), reduzindo de ${previousPeriod.avgTripsPerDay.toFixed(1)} para ${currentPeriod.avgTripsPerDay.toFixed(1)} corridas/dia (impacto estimado de ~R$ ${estImpact.toFixed(0)} no faturamento).`
+      );
+    } else {
+      costDriversExplanation.push(
+        `Crescimento no volume de corridas: +${tripsDiff} corridas (${tripsPct !== null ? `+${tripsPct.toFixed(1)}%` : ''}), subindo de ${previousPeriod.avgTripsPerDay.toFixed(1)} para ${currentPeriod.avgTripsPerDay.toFixed(1)} corridas/dia.`
+      );
+    }
+  }
+
+  // 2b. Dias trabalhados, horas e R$/hora
+  const daysDiff = currentPeriod.daysWorked - previousPeriod.daysWorked;
+  const hoursDiff = currentPeriod.workedHours - previousPeriod.workedHours;
+  const hourlyDiff = currentPeriod.hourlyGrossRate - previousPeriod.hourlyGrossRate;
+  if (previousPeriod.daysWorked > 0 && (daysDiff !== 0 || Math.abs(hoursDiff) >= 4)) {
+    const dayMsg =
+      daysDiff < 0
+        ? `${Math.abs(daysDiff)} dia(s) a menos trabalhados (${currentPeriod.daysWorked} vs ${previousPeriod.daysWorked} dias)`
+        : daysDiff > 0
+        ? `${daysDiff} dia(s) a mais trabalhados (${currentPeriod.daysWorked} vs ${previousPeriod.daysWorked} dias)`
+        : `${currentPeriod.daysWorked} dias trabalhados em ambos os meses`;
+    const hoursMsg =
+      currentPeriod.workedHours > 0 && previousPeriod.workedHours > 0
+        ? ` e ${formatWorkedHoursHm(currentPeriod.workedHours)} vs ${formatWorkedHoursHm(previousPeriod.workedHours)} (R$ ${currentPeriod.hourlyGrossRate.toFixed(2)}/h vs R$ ${previousPeriod.hourlyGrossRate.toFixed(2)}/h)`
+        : '';
+    costDriversExplanation.push(
+      `Tempo e ritmo na rua: ${dayMsg}${hoursMsg}. Média diária foi de R$ ${currentPeriod.avgRevenuePerDay.toFixed(2)}/dia contra R$ ${previousPeriod.avgRevenuePerDay.toFixed(2)}/dia em ${prevName}.`
+    );
+  }
+
+  // 2c. Extras (Bônus, Indicações e Corridas Particulares)
+  const extrasDiff = currentPeriod.extrasRevenue - previousPeriod.extrasRevenue;
+  if (previousPeriod.extrasRevenue > 0 && currentPeriod.extrasRevenue === 0) {
+    costDriversExplanation.push(
+      `Ausência de extras em ${curName}: em ${prevName} você somou R$ ${previousPeriod.extrasRevenue.toFixed(2)} em bônus/indicações/corridas particulares, mas não houve lançamentos extras em ${curName}.`
+    );
+  } else if (Math.abs(extrasDiff) >= 30) {
+    costDriversExplanation.push(
+      `Receitas extras (bônus/particulares): R$ ${currentPeriod.extrasRevenue.toFixed(2)} em ${curName} vs R$ ${previousPeriod.extrasRevenue.toFixed(2)} em ${prevName} (${extrasDiff >= 0 ? '+' : ''}R$ ${extrasDiff.toFixed(2)}).`
+    );
+  }
+
+  // 2d. Eficiência por KM e Ticket Médio
+  const revKmDiff = currentPeriod.revenuePerKm - previousPeriod.revenuePerKm;
+  if (currentPeriod.totalKm > 0 && previousPeriod.totalKm > 0 && Math.abs(revKmDiff) >= 0.1) {
+    const revKmPct = (revKmDiff / previousPeriod.revenuePerKm) * 100;
+    const kmDiff = currentPeriod.totalKm - previousPeriod.totalKm;
+    if (revKmDiff > 0) {
+      costDriversExplanation.push(
+        `Ponto positivo — maior eficiência por KM: seu ganho subiu de R$ ${previousPeriod.revenuePerKm.toFixed(2)}/km para R$ ${currentPeriod.revenuePerKm.toFixed(2)}/km (+${revKmPct.toFixed(1)}%), com ticket médio de R$ ${currentPeriod.avgTicketPerTrip.toFixed(2)}/corrida${kmDiff < -100 ? ` e ${Math.abs(kmDiff).toFixed(0)} km rodados a menos (menor desgaste do veículo)` : ''}.`
+      );
+    } else {
+      costDriversExplanation.push(
+        `Eficiência por KM caiu de R$ ${previousPeriod.revenuePerKm.toFixed(2)}/km para R$ ${currentPeriod.revenuePerKm.toFixed(2)}/km (${revKmPct.toFixed(1)}%). Priorize corridas com melhor pagamento por km.`
+      );
+    }
+  }
 
   if (topExpenseIncreaseCategory && topExpenseIncreaseCategory.differenceAmount > 0) {
     const pctStr = topExpenseIncreaseCategory.percentageChange !== null
@@ -384,6 +478,30 @@ export function generateLocalAiFinancialDiagnostic(
   if (topExpenseIncreaseCategory?.costCenter === 'CC-02 Manutenção' && topExpenseIncreaseCategory.differenceAmount > 200) {
     actionableRecommendations.push(
       'Houve desembolso elevado em manutenção preventiva ou reparos. Alimente a reserva virtual do ERP para que despesas pontuais não desfalquem o caixa mensal.'
+    );
+  }
+
+  // Alerta inteligente de possíveis recargas / abastecimentos não lançados
+  const energyLabel = vehicle?.isElectric ? 'recargas EV' : 'abastecimentos';
+  if (
+    currentPeriod.totalKm >= 400 &&
+    previousPeriod.energyChargesCount >= 5 &&
+    currentPeriod.energyChargesCount <= Math.floor(previousPeriod.energyChargesCount * 0.3)
+  ) {
+    const missingAlert = `Possíveis ${energyLabel} não lançados em ${curName}: você rodou ${currentPeriod.totalKm.toFixed(0)} km, mas só constam ${currentPeriod.energyChargesCount} lançamento(s) de ${energyLabel} (foram ${previousPeriod.energyChargesCount} em ${prevName}). Lance os pendentes para o lucro líquido ficar fiel.`;
+    costDriversExplanation.push(missingAlert);
+    actionableRecommendations.push(missingAlert);
+  }
+
+  if (tripsDiff < -20 && previousPeriod.avgTripsPerDay > 0) {
+    actionableRecommendations.push(
+      `Meta prática: mantendo sua eficiência atual (R$ ${currentPeriod.revenuePerKm.toFixed(2)}/km), recuperar o ritmo de ~${previousPeriod.avgTripsPerDay.toFixed(0)} corridas/dia de ${prevName} recoloca seu faturamento acima de R$ ${previousPeriod.totalRevenue.toFixed(0)}.`
+    );
+  }
+
+  if (hourlyDiff < -3 && previousPeriod.hourlyGrossRate > 0) {
+    actionableRecommendations.push(
+      `Sua produtividade por hora recuou R$ ${Math.abs(hourlyDiff).toFixed(2)}/h (de R$ ${previousPeriod.hourlyGrossRate.toFixed(2)}/h para R$ ${currentPeriod.hourlyGrossRate.toFixed(2)}/h). Foque nos horários de pico e dias com maior demanda.`
     );
   }
 

@@ -35,7 +35,7 @@ import {
 } from 'recharts';
 import { Vehicle, Earning, Expense, Driver } from '../types';
 import { formatWorkedHoursHm, getEffectiveWorkedHours } from '../utils/financialCalculators';
-import { buildDriverMonthlyEvolution } from '../utils/driverReports';
+import { buildDriverMonthlyEvolution, filterAndProrateExpensesForDriver } from '../utils/driverReports';
 import {
   MonthlyComparisonReport,
   buildMonthlyComparisonReport,
@@ -107,32 +107,57 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
     [visibleDriverEvolution, previousLabel, currentLabel]
   );
 
-  // Relatório base computado
+  // Filtrar dados quando um motorista específico estiver selecionado
+  const scopedCurrentEarnings = React.useMemo(() => {
+    if (selectedDriverFilter === 'ALL') return currentEarnings;
+    const target = selectedDriverFilter.toLowerCase();
+    return currentEarnings.filter((e) => (e.driverName || 'Não especificado').trim().toLowerCase() === target);
+  }, [currentEarnings, selectedDriverFilter]);
+
+  const scopedPreviousEarnings = React.useMemo(() => {
+    if (selectedDriverFilter === 'ALL') return previousEarnings;
+    const target = selectedDriverFilter.toLowerCase();
+    return previousEarnings.filter((e) => (e.driverName || 'Não especificado').trim().toLowerCase() === target);
+  }, [previousEarnings, selectedDriverFilter]);
+
+  const scopedCurrentExpenses = React.useMemo(() => {
+    if (selectedDriverFilter === 'ALL') return currentExpenses;
+    return filterAndProrateExpensesForDriver(currentExpenses, selectedDriverFilter, drivers);
+  }, [currentExpenses, selectedDriverFilter, drivers]);
+
+  const scopedPreviousExpenses = React.useMemo(() => {
+    if (selectedDriverFilter === 'ALL') return previousExpenses;
+    return filterAndProrateExpensesForDriver(previousExpenses, selectedDriverFilter, drivers);
+  }, [previousExpenses, selectedDriverFilter, drivers]);
+
+  // Relatório base computado (reage automaticamente ao filtro de motorista!)
   const baseReport = React.useMemo(() => {
+    const scopeSuffix = selectedDriverFilter === 'ALL' ? '' : ` (${selectedDriverFilter})`;
     return buildMonthlyComparisonReport(
-      currentEarnings,
-      currentExpenses,
-      currentLabel,
+      scopedCurrentEarnings,
+      scopedCurrentExpenses,
+      `${currentLabel}${scopeSuffix}`,
       currentStart,
       currentEnd,
-      previousEarnings,
-      previousExpenses,
-      previousLabel,
+      scopedPreviousEarnings,
+      scopedPreviousExpenses,
+      `${previousLabel}${scopeSuffix}`,
       previousStart,
       previousEnd,
       vehicle
     );
   }, [
-    currentEarnings,
-    currentExpenses,
+    scopedCurrentEarnings,
+    scopedCurrentExpenses,
     currentLabel,
     currentStart,
     currentEnd,
-    previousEarnings,
-    previousExpenses,
+    scopedPreviousEarnings,
+    scopedPreviousExpenses,
     previousLabel,
     previousStart,
     previousEnd,
+    selectedDriverFilter,
     vehicle,
   ]);
 
@@ -355,7 +380,10 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedDriverFilter('ALL')}
+                  onClick={() => {
+                    setSelectedDriverFilter('ALL');
+                    setCustomReport(null);
+                  }}
                   className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
                     selectedDriverFilter === 'ALL'
                       ? 'bg-emerald-500 text-black'
@@ -368,7 +396,10 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
                   <button
                     key={r.driverName}
                     type="button"
-                    onClick={() => setSelectedDriverFilter(r.driverName)}
+                    onClick={() => {
+                      setSelectedDriverFilter(r.driverName);
+                      setCustomReport(null);
+                    }}
                     className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
                       selectedDriverFilter.toLowerCase() === r.driverName.toLowerCase()
                         ? 'bg-cyan-400 text-black'
