@@ -37,6 +37,7 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({
   const [showAddModal, setShowAddModal] = useState(false);
   const [sortOrder, setSortOrder] = useState<'DESC' | 'ASC'>('DESC');
   const [selectedDriverFilter, setSelectedDriverFilter] = useState<string>('ALL');
+  const [compareMonthOffset, setCompareMonthOffset] = useState<number>(0);
 
   useEffect(() => {
     if (!showAddModal) return;
@@ -345,11 +346,12 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({
       {/* Comparativo Rápido de Faturamento & Corridas: Mês Atual vs Mês Passado */}
       {(() => {
         const now = new Date();
-        const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const curDate = new Date(now.getFullYear(), now.getMonth() - compareMonthOffset, 1);
+        const prevDate = new Date(curDate.getFullYear(), curDate.getMonth() - 1, 1);
+        const curMonthKey = `${curDate.getFullYear()}-${String(curDate.getMonth() + 1).padStart(2, '0')}`;
         const prevMonthKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
         const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-        const curLabel = `${monthNames[now.getMonth()]}/${now.getFullYear()}`;
+        const curLabel = `${monthNames[curDate.getMonth()]}/${curDate.getFullYear()}`;
         const prevLabel = `${monthNames[prevDate.getMonth()]}/${prevDate.getFullYear()}`;
 
         const curList = filteredEarnings.filter((e) => formatToLocalDateString(e.recordedAt).startsWith(curMonthKey));
@@ -374,6 +376,34 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({
         const revPct = prevRev > 0 ? ((curRev - prevRev) / prevRev) * 100 : null;
         const tripsPct = prevTrips > 0 ? ((curTrips - prevTrips) / prevTrips) * 100 : null;
 
+        const driverNames = Array.from(
+          new Set([
+            ...drivers.map((d) => d.name),
+            ...curList.map((e) => e.driverName || 'Não especificado'),
+            ...prevList.map((e) => e.driverName || 'Não especificado'),
+          ])
+        ).filter(Boolean);
+
+        const perDriverRows = driverNames
+          .map((dName) => {
+            const dCur = curList.filter((e) => (e.driverName || 'Não especificado').toLowerCase() === dName.toLowerCase());
+            const dPrev = prevList.filter((e) => (e.driverName || 'Não especificado').toLowerCase() === dName.toLowerCase());
+            const rCur = sumRev(dCur);
+            const rPrev = sumRev(dPrev);
+            const tCur = sumTrips(dCur);
+            const tPrev = sumTrips(dPrev);
+            return {
+              name: dName,
+              rCur,
+              rPrev,
+              rDiff: rCur - rPrev,
+              rPct: rPrev > 0 ? ((rCur - rPrev) / rPrev) * 100 : null,
+              tCur,
+              tPrev,
+            };
+          })
+          .filter((r) => r.rCur > 0 || r.rPrev > 0);
+
         return (
           <div className="bg-pma-card border border-emerald-800/40 rounded-3xl p-4 sm:p-5 shadow-xl space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -384,12 +414,29 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({
                   <TrendingDown className="w-4 h-4 text-amber-400" />
                 )}
                 <h3 className="text-xs font-black uppercase tracking-wider text-white">
-                  Comparativo de Faturamento & Corridas ({curLabel} vs {prevLabel})
+                  Evolução de Faturamento & Corridas ({prevLabel} → {curLabel})
                 </h3>
               </div>
-              <span className="text-[10px] font-mono text-slate-400">
-                {selectedDriverFilter === 'ALL' ? 'Todos os motoristas' : `Motorista: ${selectedDriverFilter}`}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCompareMonthOffset((o) => o + 1)}
+                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300"
+                  title="Comparar mês anterior (ex: Nov vs Out)"
+                >
+                  ◀ Mês Anterior
+                </button>
+                {compareMonthOffset > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCompareMonthOffset((o) => Math.max(0, o - 1))}
+                    className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-emerald-400"
+                    title="Avançar mês"
+                  >
+                    Próximo ▶
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -435,6 +482,40 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({
                 </p>
               </div>
             </div>
+
+            {perDriverRows.length > 0 && (
+              <div className="overflow-x-auto rounded-2xl border border-slate-800">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-950 text-[10px] uppercase text-slate-400 border-b border-slate-800">
+                      <th className="py-2 px-3 font-bold">Motorista</th>
+                      <th className="py-2 px-3 font-bold text-right">{prevLabel}</th>
+                      <th className="py-2 px-3 font-bold text-right">{curLabel}</th>
+                      <th className="py-2 px-3 font-bold text-right">Evolução</th>
+                      <th className="py-2 px-3 font-bold text-right">Corridas</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 font-mono">
+                    {perDriverRows.map((row) => (
+                      <tr key={row.name} className="hover:bg-slate-900/50">
+                        <td className="py-2 px-3 font-sans font-bold text-white">{row.name}</td>
+                        <td className="py-2 px-3 text-right text-slate-300">R$ {row.rPrev.toFixed(2)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-emerald-400">R$ {row.rCur.toFixed(2)}</td>
+                        <td className="py-2 px-3 text-right">
+                          <span className={`text-[10px] font-bold ${row.rDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {row.rDiff >= 0 ? '+' : ''}R$ {row.rDiff.toFixed(0)}
+                            {row.rPct !== null ? ` (${row.rDiff >= 0 ? '+' : ''}${row.rPct.toFixed(1)}%)` : ''}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right text-slate-300">
+                          {row.tPrev} → <strong className="text-white">{row.tCur}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         );
       })()}

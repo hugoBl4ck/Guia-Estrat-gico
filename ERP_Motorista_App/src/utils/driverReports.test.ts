@@ -3,6 +3,7 @@ import {
   aggregateExpensesByDriver,
   getDailyEarningsSeries,
   buildDriversComparativeReport,
+  buildDriverMonthlyEvolution,
 } from './driverReports';
 import { Earning, Expense } from '../types';
 
@@ -223,5 +224,72 @@ describe('buildDriversComparativeReport', () => {
     expect(report.leaders.byHourlyRate?.driverName).toBe('Ari');
     expect(report.leaders.byProfitPerKm?.driverName).toBe('Ari');
     expect(report.multiDriverDailySeries).toHaveLength(2);
+  });
+
+  it('buildDriverMonthlyEvolution compara faturamento, corridas e liquido por motorista entre dois meses', () => {
+    const novEarnings: Earning[] = [
+      {
+        id: 'e-nov-1',
+        platform: 'UBER',
+        grossAmount: 4500,
+        tipsAmount: 0,
+        totalTrips: 150,
+        rideDistanceKm: 1500,
+        workedHours: 90,
+        driverName: 'Hugo',
+        recordedAt: '2026-11-15T12:00:00',
+      },
+      {
+        id: 'e-nov-2',
+        platform: 'NINETY_NINE',
+        grossAmount: 3000,
+        tipsAmount: 0,
+        totalTrips: 100,
+        rideDistanceKm: 1000,
+        workedHours: 60,
+        driverName: 'Ari',
+        recordedAt: '2026-11-15T12:00:00',
+      },
+    ];
+    const octEarnings: Earning[] = [
+      {
+        id: 'e-oct-1',
+        platform: 'UBER',
+        grossAmount: 4000,
+        tipsAmount: 0,
+        totalTrips: 140,
+        rideDistanceKm: 1400,
+        workedHours: 80,
+        driverName: 'Hugo',
+        recordedAt: '2026-10-15T12:00:00',
+      },
+    ];
+    const novExpenses: Expense[] = [
+      makeExpense({
+        id: 'exp-nov-fin',
+        category: 'FINANCING',
+        amount: 1000,
+        driverSplits: [
+          { driverName: 'Hugo', percentage: 50 },
+          { driverName: 'Ari', percentage: 50 },
+        ],
+      }),
+    ];
+
+    const rows = buildDriverMonthlyEvolution(novEarnings, novExpenses, octEarnings, []);
+    const hugo = rows.find((r) => r.driverName === 'Hugo')!;
+    const ari = rows.find((r) => r.driverName === 'Ari')!;
+
+    expect(hugo.previousRevenue).toBe(4000);
+    expect(hugo.currentRevenue).toBe(4500);
+    expect(hugo.revenueDiff).toBe(500);
+    expect(hugo.revenuePercentChange).toBeCloseTo(12.5, 2);
+    expect(hugo.previousTrips).toBe(140);
+    expect(hugo.currentTrips).toBe(150);
+    expect(hugo.currentNet).toBe(4000);
+
+    expect(ari.previousRevenue).toBe(0);
+    expect(ari.currentRevenue).toBe(3000);
+    expect(ari.currentNet).toBe(2500);
   });
 });

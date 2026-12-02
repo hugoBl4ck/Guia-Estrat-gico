@@ -33,8 +33,9 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { Vehicle, Earning, Expense } from '../types';
+import { Vehicle, Earning, Expense, Driver } from '../types';
 import { formatWorkedHoursHm, getEffectiveWorkedHours } from '../utils/financialCalculators';
+import { buildDriverMonthlyEvolution } from '../utils/driverReports';
 import {
   MonthlyComparisonReport,
   buildMonthlyComparisonReport,
@@ -45,6 +46,7 @@ import {
 
 interface MonthlyComparisonDashboardProps {
   vehicle: Vehicle;
+  drivers?: Driver[];
   currentEarnings: Earning[];
   currentExpenses: Expense[];
   currentLabel: string;
@@ -59,6 +61,7 @@ interface MonthlyComparisonDashboardProps {
 
 export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProps> = ({
   vehicle,
+  drivers = [],
   currentEarnings,
   currentExpenses,
   currentLabel,
@@ -73,6 +76,36 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
   const [copiedText, setCopiedText] = useState(false);
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [customReport, setCustomReport] = useState<MonthlyComparisonReport | null>(null);
+  const [selectedDriverFilter, setSelectedDriverFilter] = useState<string>('ALL');
+
+  const driverEvolution = React.useMemo(
+    () =>
+      buildDriverMonthlyEvolution(
+        currentEarnings,
+        currentExpenses,
+        previousEarnings,
+        previousExpenses,
+        drivers
+      ),
+    [currentEarnings, currentExpenses, previousEarnings, previousExpenses, drivers]
+  );
+
+  const visibleDriverEvolution = React.useMemo(() => {
+    if (selectedDriverFilter === 'ALL') return driverEvolution;
+    return driverEvolution.filter(
+      (r) => r.driverName.toLowerCase() === selectedDriverFilter.toLowerCase()
+    );
+  }, [driverEvolution, selectedDriverFilter]);
+
+  const driverChartData = React.useMemo(
+    () =>
+      visibleDriverEvolution.map((r) => ({
+        motorista: r.driverName,
+        [previousLabel]: Number(r.previousRevenue.toFixed(2)),
+        [currentLabel]: Number(r.currentRevenue.toFixed(2)),
+      })),
+    [visibleDriverEvolution, previousLabel, currentLabel]
+  );
 
   // Relatório base computado
   const baseReport = React.useMemo(() => {
@@ -306,6 +339,124 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
             </p>
           </div>
         </div>
+
+        {/* Evolução Mensal Organizada por Motorista (Tabela + Gráfico) */}
+        {driverEvolution.length > 0 && (
+          <div className="pt-3 border-t border-slate-800 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h5 className="text-xs font-black uppercase tracking-wider text-white">
+                  Evolução Mensal por Motorista ({previousPeriod.periodLabel} → {currentPeriod.periodLabel})
+                </h5>
+                <p className="text-[11px] text-slate-400">
+                  Compare o faturamento, corridas, R$/hora e líquido individual de cada motorista entre os dois meses.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDriverFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+                    selectedDriverFilter === 'ALL'
+                      ? 'bg-emerald-500 text-black'
+                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:border-emerald-500/40'
+                  }`}
+                >
+                  Todos ({driverEvolution.length})
+                </button>
+                {driverEvolution.map((r) => (
+                  <button
+                    key={r.driverName}
+                    type="button"
+                    onClick={() => setSelectedDriverFilter(r.driverName)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+                      selectedDriverFilter.toLowerCase() === r.driverName.toLowerCase()
+                        ? 'bg-cyan-400 text-black'
+                        : 'bg-slate-900 text-slate-300 border border-slate-800 hover:border-cyan-400/40'
+                    }`}
+                  >
+                    {r.driverName}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Gráfico de Barras Comparativo por Motorista */}
+            <div className="h-52 w-full bg-slate-950/60 border border-slate-800/80 rounded-2xl p-3">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={driverChartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="motorista" stroke="#94a3b8" fontSize={11} />
+                  <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => `R$${v}`} />
+                  <RechartsTooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      border: '1px solid #334155',
+                      borderRadius: '12px',
+                      fontSize: '12px',
+                    }}
+                    formatter={(val: any) => [`R$ ${Number(val).toFixed(2)}`, '']}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Bar dataKey={previousLabel} fill="#64748b" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey={currentLabel} fill="#10b981" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Tabela Alinhada de Evolução por Motorista */}
+            <div className="overflow-x-auto rounded-2xl border border-slate-800">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-950 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th className="py-2.5 px-3 font-bold">Motorista</th>
+                    <th className="py-2.5 px-3 font-bold text-right">{previousPeriod.periodLabel}</th>
+                    <th className="py-2.5 px-3 font-bold text-right">{currentPeriod.periodLabel}</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Evolução (R$ / %)</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Corridas (Ant → Atu)</th>
+                    <th className="py-2.5 px-3 font-bold text-right">R$/Hora</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Líquido Atual</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70 font-mono">
+                  {visibleDriverEvolution.map((r) => (
+                    <tr key={r.driverName} className="hover:bg-slate-900/60 transition-colors">
+                      <td className="py-2.5 px-3 font-sans font-extrabold text-white">{r.driverName}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-300">R$ {r.previousRevenue.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-emerald-400">R$ {r.currentRevenue.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            r.revenueDiff >= 0
+                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/70'
+                              : 'bg-rose-950 text-rose-300 border border-rose-800/70'
+                          }`}
+                        >
+                          {r.revenueDiff >= 0 ? '+' : ''}R$ {r.revenueDiff.toFixed(0)}
+                          {r.revenuePercentChange !== null
+                            ? ` (${r.revenueDiff >= 0 ? '+' : ''}${r.revenuePercentChange.toFixed(1)}%)`
+                            : ''}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-300">
+                        {r.previousTrips} → <strong className="text-white">{r.currentTrips}</strong>
+                        <span className={`ml-1 text-[10px] ${r.tripsDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          ({r.tripsDiff >= 0 ? '+' : ''}{r.tripsDiff})
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-cyan-300">
+                        R$ {r.currentRevenuePerHour.toFixed(2)}/h
+                      </td>
+                      <td className={`py-2.5 px-3 text-right font-bold ${r.currentNet >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        R$ {r.currentNet.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Grid de Cards Comparativos de Alto Impacto */}

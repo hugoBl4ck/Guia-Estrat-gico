@@ -582,3 +582,163 @@ export function buildDriversComparativeReport(
     multiDriverDailySeries,
   };
 }
+
+export interface DriverMonthlyEvolutionRow {
+  driverName: string;
+  currentRevenue: number;
+  previousRevenue: number;
+  revenueDiff: number;
+  revenuePercentChange: number | null;
+  currentTrips: number;
+  previousTrips: number;
+  tripsDiff: number;
+  tripsPercentChange: number | null;
+  currentKm: number;
+  previousKm: number;
+  currentHours: number;
+  previousHours: number;
+  currentAvgTicket: number;
+  previousAvgTicket: number;
+  currentRevenuePerHour: number;
+  previousRevenuePerHour: number;
+  currentExpenses: number;
+  previousExpenses: number;
+  currentNet: number;
+  previousNet: number;
+  netDiff: number;
+}
+
+/**
+ * Constrói o comparativo organizado mês a mês por motorista (Receita, Corridas, KM, Horas, R$/Hora e Líquido).
+ */
+export function buildDriverMonthlyEvolution(
+  currentEarnings: Earning[],
+  currentExpenses: Expense[],
+  previousEarnings: Earning[],
+  previousExpenses: Expense[],
+  drivers: Driver[] = []
+): DriverMonthlyEvolutionRow[] {
+  const namesMap = new Map<string, string>();
+  const register = (raw?: string | null) => {
+    const clean = (raw || '').trim() || 'Não especificado';
+    const key = clean.toLowerCase();
+    if (!namesMap.has(key)) namesMap.set(key, clean);
+    return key;
+  };
+
+  drivers.forEach((d) => {
+    if (d.name?.trim()) register(d.name);
+  });
+
+  type Bucket = {
+    curRev: number;
+    prevRev: number;
+    curTrips: number;
+    prevTrips: number;
+    curKm: number;
+    prevKm: number;
+    curHours: number;
+    prevHours: number;
+    curExp: number;
+    prevExp: number;
+  };
+  const stats = new Map<string, Bucket>();
+  const ensure = (key: string): Bucket => {
+    const found = stats.get(key);
+    if (found) return found;
+    const created: Bucket = {
+      curRev: 0,
+      prevRev: 0,
+      curTrips: 0,
+      prevTrips: 0,
+      curKm: 0,
+      prevKm: 0,
+      curHours: 0,
+      prevHours: 0,
+      curExp: 0,
+      prevExp: 0,
+    };
+    stats.set(key, created);
+    return created;
+  };
+
+  const countTrips = (e: Earning) =>
+    e.earningType === 'BONUS' || e.earningType === 'REFERRAL'
+      ? e.totalTrips ?? 0
+      : e.totalTrips !== undefined && e.totalTrips !== null
+      ? e.totalTrips
+      : 1;
+
+  (currentEarnings || []).filter((e) => !e.isDeleted).forEach((e) => {
+    const b = ensure(register(e.driverName));
+    b.curRev += (e.grossAmount || 0) + (e.tipsAmount || 0);
+    b.curTrips += countTrips(e);
+    b.curKm += e.rideDistanceKm || 0;
+    b.curHours += getEffectiveWorkedHours(e);
+  });
+
+  (previousEarnings || []).filter((e) => !e.isDeleted).forEach((e) => {
+    const b = ensure(register(e.driverName));
+    b.prevRev += (e.grossAmount || 0) + (e.tipsAmount || 0);
+    b.prevTrips += countTrips(e);
+    b.prevKm += e.rideDistanceKm || 0;
+    b.prevHours += getEffectiveWorkedHours(e);
+  });
+
+  (currentExpenses || []).filter((exp) => !exp.isDeleted).forEach((exp) => {
+    const splits = getEffectiveExpenseSplits(exp, drivers);
+    if (splits.length > 0) {
+      splits.forEach((s) => {
+        ensure(register(s.driverName)).curExp += ((exp.amount || 0) * s.percentage) / 100;
+      });
+    } else {
+      ensure(register(exp.driverName)).curExp += exp.amount || 0;
+    }
+  });
+
+  (previousExpenses || []).filter((exp) => !exp.isDeleted).forEach((exp) => {
+    const splits = getEffectiveExpenseSplits(exp, drivers);
+    if (splits.length > 0) {
+      splits.forEach((s) => {
+        ensure(register(s.driverName)).prevExp += ((exp.amount || 0) * s.percentage) / 100;
+      });
+    } else {
+      ensure(register(exp.driverName)).prevExp += exp.amount || 0;
+    }
+  });
+
+  return Array.from(namesMap.entries())
+    .map(([key, driverName]) => {
+      const b = ensure(key);
+      const revDiff = b.curRev - b.prevRev;
+      const tripsDiff = b.curTrips - b.prevTrips;
+      const curNet = b.curRev - b.curExp;
+      const prevNet = b.prevRev - b.prevExp;
+      return {
+        driverName,
+        currentRevenue: b.curRev,
+        previousRevenue: b.prevRev,
+        revenueDiff: revDiff,
+        revenuePercentChange: b.prevRev > 0 ? (revDiff / b.prevRev) * 100 : null,
+        currentTrips: b.curTrips,
+        previousTrips: b.prevTrips,
+        tripsDiff,
+        tripsPercentChange: b.prevTrips > 0 ? (tripsDiff / b.prevTrips) * 100 : null,
+        currentKm: b.curKm,
+        previousKm: b.prevKm,
+        currentHours: b.curHours,
+        previousHours: b.prevHours,
+        currentAvgTicket: b.curTrips > 0 ? b.curRev / b.curTrips : 0,
+        previousAvgTicket: b.prevTrips > 0 ? b.prevRev / b.prevTrips : 0,
+        currentRevenuePerHour: b.curHours > 0 ? b.curRev / b.curHours : 0,
+        previousRevenuePerHour: b.prevHours > 0 ? b.prevRev / b.prevHours : 0,
+        currentExpenses: b.curExp,
+        previousExpenses: b.prevExp,
+        currentNet: curNet,
+        previousNet: prevNet,
+        netDiff: curNet - prevNet,
+      };
+    })
+    .filter((r) => r.currentRevenue > 0 || r.previousRevenue > 0 || r.currentExpenses > 0 || r.previousExpenses > 0)
+    .sort((a, b) => (b.currentRevenue + b.previousRevenue) - (a.currentRevenue + a.previousRevenue));
+}

@@ -448,6 +448,7 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
       {activeReportTab === 'COMPARISON' && (
         <MonthlyComparisonDashboard
           vehicle={vehicle}
+          drivers={drivers}
           currentEarnings={activeEarnings}
           currentExpenses={activeExpenses}
           currentLabel={activeComparison.currentLabel}
