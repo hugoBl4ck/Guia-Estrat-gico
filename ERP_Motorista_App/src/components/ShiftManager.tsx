@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Compass, Play, Square, Plus, DollarSign, MapPin, Clock, Calendar, ShieldCheck, Trash2, Pencil, X, ArrowUpDown, User, Gift, Trophy, Car } from 'lucide-react';
+import { Compass, Play, Square, Plus, DollarSign, MapPin, Clock, Calendar, ShieldCheck, Trash2, Pencil, X, ArrowUpDown, User, Gift, Trophy, Car, TrendingUp, TrendingDown } from 'lucide-react';
 import { Shift, Earning, PlatformType, Driver, EarningType } from '../types';
 import {
   calculateHoursBetween,
@@ -7,7 +7,7 @@ import {
   formatWorkedHoursHm,
   getEffectiveWorkedHours,
 } from '../utils/financialCalculators';
-import { getTodayLocalDateString, formatToBrazilianDate } from '../utils/dateUtils';
+import { getTodayLocalDateString, formatToBrazilianDate, formatToLocalDateString } from '../utils/dateUtils';
 
 interface ShiftManagerProps {
   activeShift: Shift | null;
@@ -341,6 +341,103 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Comparativo Rápido de Faturamento & Corridas: Mês Atual vs Mês Passado */}
+      {(() => {
+        const now = new Date();
+        const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const prevMonthKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+        const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+        const curLabel = `${monthNames[now.getMonth()]}/${now.getFullYear()}`;
+        const prevLabel = `${monthNames[prevDate.getMonth()]}/${prevDate.getFullYear()}`;
+
+        const curList = filteredEarnings.filter((e) => formatToLocalDateString(e.recordedAt).startsWith(curMonthKey));
+        const prevList = filteredEarnings.filter((e) => formatToLocalDateString(e.recordedAt).startsWith(prevMonthKey));
+
+        const sumRev = (l: Earning[]) => l.reduce((s, e) => s + (e.grossAmount || 0) + (e.tipsAmount || 0), 0);
+        const sumTrips = (l: Earning[]) =>
+          l.reduce((s, e) => s + (e.earningType === 'BONUS' || e.earningType === 'REFERRAL' ? (e.totalTrips ?? 0) : (e.totalTrips ?? 1)), 0);
+        const sumKm = (l: Earning[]) => l.reduce((s, e) => s + (e.rideDistanceKm || 0), 0);
+        const sumHours = (l: Earning[]) => l.reduce((s, e) => s + getEffectiveWorkedHours(e), 0);
+
+        const curRev = sumRev(curList);
+        const prevRev = sumRev(prevList);
+        const curTrips = sumTrips(curList);
+        const prevTrips = sumTrips(prevList);
+        const curKm = sumKm(curList);
+        const prevKm = sumKm(prevList);
+        const curHours = sumHours(curList);
+        const prevHours = sumHours(prevList);
+        const curAvg = curTrips > 0 ? curRev / curTrips : 0;
+        const prevAvg = prevTrips > 0 ? prevRev / prevTrips : 0;
+        const revPct = prevRev > 0 ? ((curRev - prevRev) / prevRev) * 100 : null;
+        const tripsPct = prevTrips > 0 ? ((curTrips - prevTrips) / prevTrips) * 100 : null;
+
+        return (
+          <div className="bg-pma-card border border-emerald-800/40 rounded-3xl p-4 sm:p-5 shadow-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {curRev >= prevRev ? (
+                  <TrendingUp className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <TrendingDown className="w-4 h-4 text-amber-400" />
+                )}
+                <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                  Comparativo de Faturamento & Corridas ({curLabel} vs {prevLabel})
+                </h3>
+              </div>
+              <span className="text-[10px] font-mono text-slate-400">
+                {selectedDriverFilter === 'ALL' ? 'Todos os motoristas' : `Motorista: ${selectedDriverFilter}`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold uppercase text-emerald-400">Faturamento</span>
+                  {revPct !== null && (
+                    <span className={`text-[10px] font-mono font-bold ${curRev >= prevRev ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {curRev >= prevRev ? '+' : ''}{revPct.toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+                <p className="text-base sm:text-lg font-black text-white font-mono mt-1">R$ {curRev.toFixed(2)}</p>
+                <p className="text-[10px] text-slate-400 font-mono">{prevLabel}: R$ {prevRev.toFixed(2)}</p>
+              </div>
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold uppercase text-cyan-400">Corridas</span>
+                  {tripsPct !== null && (
+                    <span className={`text-[10px] font-mono font-bold ${curTrips >= prevTrips ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {curTrips >= prevTrips ? '+' : ''}{tripsPct.toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+                <p className="text-base sm:text-lg font-black text-white font-mono mt-1">{curTrips}</p>
+                <p className="text-[10px] text-slate-400 font-mono">{prevLabel}: {prevTrips} corridas</p>
+              </div>
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3">
+                <span className="text-[10px] font-bold uppercase text-amber-400 block">Média / Corrida</span>
+                <p className="text-base sm:text-lg font-black text-white font-mono mt-1">R$ {curAvg.toFixed(2)}</p>
+                <p className="text-[10px] text-slate-400 font-mono">{prevLabel}: R$ {prevAvg.toFixed(2)}</p>
+              </div>
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3">
+                <span className="text-[10px] font-bold uppercase text-purple-400 block">KM & Horas</span>
+                <p className="text-sm sm:text-base font-black text-white font-mono mt-1">
+                  {curKm.toFixed(0)} km • {formatWorkedHoursHm(curHours) || '0h'}
+                </p>
+                <p className="text-[10px] text-slate-400 font-mono">
+                  {prevLabel}: {prevKm.toFixed(0)} km • {formatWorkedHoursHm(prevHours) || '0h'}
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Lista de Ganhos / Corridas Classificada por Data */}
       <div className="bg-pma-card border border-white/10 rounded-3xl p-5 shadow-xl space-y-4">

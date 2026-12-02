@@ -19,6 +19,9 @@ import {
   Bot,
   RefreshCw,
   Share2,
+  Car,
+  DollarSign,
+  Clock,
 } from 'lucide-react';
 import {
   BarChart,
@@ -31,6 +34,7 @@ import {
   Legend,
 } from 'recharts';
 import { Vehicle, Earning, Expense } from '../types';
+import { formatWorkedHoursHm, getEffectiveWorkedHours } from '../utils/financialCalculators';
 import {
   MonthlyComparisonReport,
   buildMonthlyComparisonReport,
@@ -101,6 +105,49 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
 
   const report = customReport || baseReport;
   const { currentPeriod, previousPeriod, differences, categoriesComparison, aiAnalysis } = report;
+
+  const revenueComparison = React.useMemo(() => {
+    const countTrips = (list: Earning[]) =>
+      list.reduce((sum, e) => {
+        if (e.earningType === 'BONUS' || e.earningType === 'REFERRAL') return sum + (e.totalTrips ?? 0);
+        return sum + (e.totalTrips !== undefined && e.totalTrips !== null ? e.totalTrips : 1);
+      }, 0);
+    const sumRev = (list: Earning[]) =>
+      list.reduce((sum, e) => sum + (e.grossAmount || 0) + (e.tipsAmount || 0), 0);
+    const sumKm = (list: Earning[]) =>
+      list.reduce((sum, e) => sum + (e.rideDistanceKm || 0), 0);
+    const sumHours = (list: Earning[]) =>
+      list.reduce((sum, e) => sum + getEffectiveWorkedHours(e), 0);
+
+    const curRev = sumRev(currentEarnings);
+    const prevRev = sumRev(previousEarnings);
+    const curTrips = countTrips(currentEarnings);
+    const prevTrips = countTrips(previousEarnings);
+    const curKm = sumKm(currentEarnings);
+    const prevKm = sumKm(previousEarnings);
+    const curHours = sumHours(currentEarnings);
+    const prevHours = sumHours(previousEarnings);
+    const curAvgTicket = curTrips > 0 ? curRev / curTrips : 0;
+    const prevAvgTicket = prevTrips > 0 ? prevRev / prevTrips : 0;
+
+    return {
+      curRev,
+      prevRev,
+      revDiff: curRev - prevRev,
+      revPct: prevRev > 0 ? ((curRev - prevRev) / prevRev) * 100 : null,
+      curTrips,
+      prevTrips,
+      tripsDiff: curTrips - prevTrips,
+      tripsPct: prevTrips > 0 ? ((curTrips - prevTrips) / prevTrips) * 100 : null,
+      curKm,
+      prevKm,
+      curHours,
+      prevHours,
+      curAvgTicket,
+      prevAvgTicket,
+      ticketDiff: curAvgTicket - prevAvgTicket,
+    };
+  }, [currentEarnings, previousEarnings]);
 
   // Gerar análise de IA aprofundada via Gemini / Local
   const handleRegenerateAi = async () => {
@@ -182,6 +229,82 @@ export const MonthlyComparisonDashboard: React.FC<MonthlyComparisonDashboardProp
             <Share2 className="w-4 h-4" />
             <span>WhatsApp</span>
           </button>
+        </div>
+      </div>
+
+      {/* Comparativo de Faturamento & Corridas (Mês Atual vs Mês Passado) */}
+      <div className="bg-pma-card border border-emerald-800/50 rounded-3xl p-4 sm:p-5 shadow-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+          <h4 className="text-xs font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+            <DollarSign className="w-4 h-4" />
+            Faturamento & Corridas: {currentPeriod.periodLabel} vs {previousPeriod.periodLabel}
+          </h4>
+          <span className="text-[11px] font-mono text-slate-400">
+            {currentEarnings.length} lançamentos vs {previousEarnings.length} no mês anterior
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Faturamento Bruto */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase text-emerald-400">Faturamento</span>
+              {revenueComparison.revPct !== null && (
+                <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${revenueComparison.revDiff >= 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'}`}>
+                  {revenueComparison.revDiff >= 0 ? '+' : ''}{revenueComparison.revPct.toFixed(1)}%
+                </span>
+              )}
+            </div>
+            <p className="text-xl font-black text-white font-mono">R$ {revenueComparison.curRev.toFixed(2)}</p>
+            <p className="text-[11px] text-slate-400 font-mono">
+              vs R$ {revenueComparison.prevRev.toFixed(2)} ({previousPeriod.periodLabel})
+            </p>
+          </div>
+
+          {/* Total de Corridas */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase text-cyan-400 flex items-center gap-1">
+                <Car className="w-3 h-3" /> Corridas
+              </span>
+              {revenueComparison.tripsPct !== null && (
+                <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${revenueComparison.tripsDiff >= 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'}`}>
+                  {revenueComparison.tripsDiff >= 0 ? '+' : ''}{revenueComparison.tripsPct.toFixed(1)}%
+                </span>
+              )}
+            </div>
+            <p className="text-xl font-black text-white font-mono">{revenueComparison.curTrips} corridas</p>
+            <p className="text-[11px] text-slate-400 font-mono">
+              vs {revenueComparison.prevTrips} corridas ({revenueComparison.tripsDiff >= 0 ? '+' : ''}{revenueComparison.tripsDiff})
+            </p>
+          </div>
+
+          {/* Ticket Médio por Corrida */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase text-amber-400">Ticket Médio / Corrida</span>
+              <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${revenueComparison.ticketDiff >= 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'}`}>
+                {revenueComparison.ticketDiff >= 0 ? '+' : ''}R$ {revenueComparison.ticketDiff.toFixed(2)}
+              </span>
+            </div>
+            <p className="text-xl font-black text-white font-mono">R$ {revenueComparison.curAvgTicket.toFixed(2)}</p>
+            <p className="text-[11px] text-slate-400 font-mono">
+              vs R$ {revenueComparison.prevAvgTicket.toFixed(2)} ({previousPeriod.periodLabel})
+            </p>
+          </div>
+
+          {/* KM & Horas */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-1">
+            <span className="text-[10px] font-black uppercase text-purple-400 flex items-center gap-1">
+              <Clock className="w-3 h-3" /> KM & Horas
+            </span>
+            <p className="text-lg font-black text-white font-mono">
+              {revenueComparison.curKm.toFixed(1)} km • {formatWorkedHoursHm(revenueComparison.curHours) || '0h'}
+            </p>
+            <p className="text-[11px] text-slate-400 font-mono">
+              vs {revenueComparison.prevKm.toFixed(1)} km • {formatWorkedHoursHm(revenueComparison.prevHours) || '0h'}
+            </p>
+          </div>
         </div>
       </div>
 
